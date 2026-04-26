@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Metronome Recorder (System Audio)</title>
+    <style>
+      body {
+        margin: 0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: black;
+        color: white;
+        font-family: sans-serif;
+        transition: background 0.1s;
+      }
+      #controls {
+        margin-top: 20px;
+      }
+      button {
+        font-size: 16px;
+        padding: 8px 16px;
+        margin: 0 8px;
+      }
+      #bar-container {
+        width: 60%;
+        height: 20px;
+        border: 2px solid white;
+        margin-top: 40px;
+        overflow: hidden;
+      }
+      #bar {
+        width: 0%;
+        height: 100%;
+        background: white;
+        transition: width linear;
+      }
+      #interval-box {
+        margin-top: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      #interval-box input[type="number"] {
+        width: 120px;
+        font-size: 18px;
+        padding: 4px;
+        margin-top: 6px;
+      }
+      #interval-box input[type="range"] {
+        width: 300px;
+        margin-top: 10px;
+      }
+      #filename-box {
+        margin-top: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      #filename-box input {
+        width: 200px;
+        font-size: 18px;
+        padding: 4px;
+      }
+      #format-info {
+        margin-top: 10px;
+        font-size: 14px;
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <div>Screen flash + click sound + progress bar</div>
+
+    <!-- Interval control -->
+    <div id="interval-box">
+      <div>Interval (ms)</div>
+      <input id="interval-number" type="number" min="10" max="10000" value="1000">
+      <input id="interval-slider" type="range" min="10" max="10000" value="1000">
+    </div>
+
+    <!-- File name control -->
+    <div id="filename-box">
+      <div>File name (without extension)</div>
+      <input id="filename-input" type="text" value="metronome">
+    </div>
+
+    <div id="controls">
+      <button id="start">Start</button>
+      <button id="start-record">Start + Recording</button>
+      <button id="stop" disabled>Stop</button>
+    </div>
+
+    <div id="format-info"></div>
+
+    <div id="bar-container">
+      <div id="bar"></div>
+    </div>
+
+    <script>
+      let intervalMs = 1000;
+
+      let audioCtx = null;
+      let timerId = null;
+      let isWhite = false;
+
+      let recorder = null;
+      let chunks = [];
+      let isRecording = false;
+
+      const bar = document.getElementById("bar");
+      const barContainer = document.getElementById("bar-container");
+      const intervalNumber = document.getElementById("interval-number");
+      const intervalSlider = document.getElementById("interval-slider");
+      const filenameInput = document.getElementById("filename-input");
+      const formatInfo = document.getElementById("format-info");
+
+      intervalSlider.oninput = () => {
+        intervalMs = Number(intervalSlider.value);
+        intervalNumber.value = intervalMs;
+      };
+
+      intervalNumber.oninput = () => {
+        intervalMs = Number(intervalNumber.value);
+        intervalSlider.value = intervalMs;
+      };
+
+      function flipScreen() {
+        isWhite = !isWhite;
+
+        if (isWhite) {
+          document.body.style.background = "white";
+          document.body.style.color = "black";
+          bar.style.background = "black";
+          barContainer.style.borderColor = "black";
+        } else {
+          document.body.style.background = "black";
+          document.body.style.color = "white";
+          bar.style.background = "white";
+          barContainer.style.borderColor = "white";
+        }
+      }
+
+      function playClick() {
+        const ctx = audioCtx;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = ctx.currentTime;
+
+        osc.frequency.value = 1000;
+        gain.gain.setValueAtTime(1, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(t);
+        osc.stop(t + 0.05);
+      }
+
+      function animateBar() {
+        bar.style.transitionDuration = "0ms";
+        bar.style.width = "0%";
+        void bar.offsetWidth;
+        bar.style.transitionDuration = intervalMs + "ms";
+        bar.style.width = "100%";
+      }
+
+      function tick() {
+        flipScreen();
+        playClick();
+        animateBar();
+      }
+
+      function startMetronome() {
+        if (timerId !== null) return;
+        tick();
+        timerId = setInterval(tick, intervalMs);
+      }
+
+      function stopMetronome() {
+        if (timerId !== null) {
+          clearInterval(timerId);
+          timerId = null;
+        }
+        bar.style.transitionDuration = "0ms";
+        bar.style.width = "0%";
+      }
+
+      async function startRecording() {
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true
+        });
+
+        recorder = new MediaRecorder(displayStream);
+        chunks = [];
+
+        formatInfo.textContent = "Recording format: " + recorder.mimeType;
+
+        recorder.ondataavailable = e => chunks.push(e.data);
+        recorder.onstop = () => {
+          const blob = new Blob(chunks, { type: recorder.mimeType });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+
+          const stem = filenameInput.value || "metronome";
+
+          if (recorder.mimeType.includes("mp4")) {
+            a.download = stem + ".mp4";
+          } else {
+            a.download = stem + ".webm";
+          }
+
+          a.click();
+        };
+
+        recorder.start();
+        isRecording = true;
+      }
+
+      const startBtn = document.getElementById("start");
+      const startRecordBtn = document.getElementById("start-record");
+      const stopBtn = document.getElementById("stop");
+
+      startBtn.onclick = async () => {
+        if (!audioCtx) audioCtx = new AudioContext();
+        else if (audioCtx.state === "suspended") await audioCtx.resume();
+
+        isRecording = false;
+        formatInfo.textContent = "Not recording";
+
+        startMetronome();
+        startBtn.disabled = true;
+        startRecordBtn.disabled = true;
+        stopBtn.disabled = false;
+      };
+
+      startRecordBtn.onclick = async () => {
+        if (!audioCtx) audioCtx = new AudioContext();
+        else if (audioCtx.state === "suspended") await audioCtx.resume();
+
+        await startRecording();
+        startMetronome();
+
+        startBtn.disabled = true;
+        startRecordBtn.disabled = true;
+        stopBtn.disabled = false;
+      };
+
+      stopBtn.onclick = () => {
+        stopMetronome();
+
+        if (isRecording) recorder.stop();
+
+        document.body.style.background = "black";
+        document.body.style.color = "white";
+        bar.style.background = "white";
+        barContainer.style.borderColor = "white";
+
+        startBtn.disabled = false;
+        startRecordBtn.disabled = false;
+        stopBtn.disabled = true;
+      };
+    </script>
+  </body>
+</html>
